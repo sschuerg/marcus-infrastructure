@@ -1,0 +1,87 @@
+services:
+  marcus-db:
+    image: pgvector/pgvector:pg17
+    container_name: marcus-db
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: MarcusProduction2026!
+      POSTGRES_DB: vectors
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vectors"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - marcus-net
+
+  marcus-redis:
+    image: redis:latest
+    container_name: marcus-redis
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - marcus-net
+
+  marcus-n8n:
+    image: n8nio/n8n:latest
+    container_name: marcus-n8n
+    restart: always
+    ports:
+      - "5678:5678"
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: marcus-db
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: postgres
+      DB_POSTGRESDB_PASSWORD: MarcusProduction2026!
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      marcus-db:
+        condition: service_healthy
+      marcus-redis:
+        condition: service_healthy
+    networks:
+      - marcus-net
+
+  marcus-mcp:
+    build:
+      context: ../marcus-mcp
+      dockerfile: Dockerfile
+    container_name: marcus-mcp
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      N8N_API_BASE_URL: http://marcus-n8n:5678/api/v1
+      N8N_API_KEY: PLACEHOLDER
+      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+    volumes:
+      - ./workflows:/app/library:ro
+    networks:
+      - marcus-net
+
+volumes:
+  pgvector_data:
+  n8n_data:
+
+networks:
+  marcus-net:
+    driver: bridge
