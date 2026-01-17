@@ -1,0 +1,96 @@
+{
+  "name": "MCP-Agent-Troubleshooter",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mcp/troubleshoot",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "id": "webhook",
+      "name": "Webhook Trigger"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.N8N_API_BASE_URL || 'http://marcus-n8n:5678/api/v1' }}/executions/{{ $json.body.executionId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-N8N-API-KEY", "value": "={{ $env.N8N_API_KEY }}" }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 0],
+      "id": "get-execution",
+      "name": "Get Execution Data"
+    },
+    {
+      "parameters": {
+        "jsCode": "const exec = $input.first().json;\n\n// Extrahiere nur relevante Fehlerdaten\nconst errorDetails = {\n  id: exec.id,\n  mode: exec.mode,\n  startedAt: exec.startedAt,\n  stoppedAt: exec.stoppedAt,\n  status: exec.finished ? 'finished' : 'unknown',\n  data: exec.data?.resultData?.error || 'No error found in resultData'\n};\n\nreturn { json: { errorDetails: JSON.stringify(errorDetails, null, 2) } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0],
+      "id": "extract-error",
+      "name": "Extract Error"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "credentialId": "{{CREDENTIAL_ID_OPENROUTER}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "HTTP-Referer", "value": "https://marcus-mcp.local" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "model", "value": "qwen/qwen-2.5-coder-32b-instruct:free" },
+            {
+              "name": "messages",
+              "value": "={{ [ { \"role\": \"system\", \"content\": \"Du bist ein Experte für n8n Debugging. Analysiere den folgenden Execution-Log. Identifiziere die genaue Fehlerursache und schlage eine konkrete Lösung vor. Antworte kurz und präzise auf Deutsch.\" }, { \"role\": \"user\", \"content\": $json.errorDetails } ] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 0],
+      "id": "ask-ai",
+      "name": "Ask Qwen Coder"
+    },
+    {
+      "parameters": {
+        "jsCode": "return { json: { analysis: $input.first().json.choices[0].message.content } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 0],
+      "id": "format",
+      "name": "Format Response"
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": { "main": [[{ "node": "Get Execution Data", "type": "main", "index": 0 }]] },
+    "Get Execution Data": { "main": [[{ "node": "Extract Error", "type": "main", "index": 0 }]] },
+    "Extract Error": { "main": [[{ "node": "Ask Qwen Coder", "type": "main", "index": 0 }]] },
+    "Ask Qwen Coder": { "main": [[{ "node": "Format", "type": "main", "index": 0 }]] }
+  },
+  "tags": ["MCP-Agent"]
+}

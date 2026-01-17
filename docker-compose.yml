@@ -2,40 +2,40 @@ services:
   marcus-db:
     image: pgvector/pgvector:pg17
     container_name: marcus-db
-    restart: always
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: MarcusProduction2026!
-      POSTGRES_DB: vectors
-      PGDATA: /var/lib/postgresql/data/pgdata
+    restart: unless-stopped
     ports:
       - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
-      - pgvector_data:/var/lib/postgresql/data
+      - compose_pgvector_data:/var/lib/postgresql/data
+    networks:
+      - marcus-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d vectors"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - marcus-net
 
   marcus-redis:
     image: redis:latest
     container_name: marcus-redis
-    restart: always
+    restart: unless-stopped
+    networks:
+      - marcus-net
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
-      timeout: 5s
+      timeout: 3s
       retries: 5
-    networks:
-      - marcus-net
 
   marcus-n8n:
     image: n8nio/n8n:latest
     container_name: marcus-n8n
-    restart: always
+    restart: unless-stopped
     ports:
       - "5678:5678"
     environment:
@@ -43,19 +43,23 @@ services:
       DB_POSTGRESDB_HOST: marcus-db
       DB_POSTGRESDB_PORT: 5432
       DB_POSTGRESDB_DATABASE: n8n
-      DB_POSTGRESDB_USER: postgres
-      DB_POSTGRESDB_PASSWORD: MarcusProduction2026!
+      DB_POSTGRESDB_USER: ${POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
-      N8N_SECURE_COOKIE: "false"
+      N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE}
+      N8N_PORT: 5678
+      EXECUTIONS_MODE: queue
+      QUEUE_BULL_REDIS_HOST: marcus-redis
+      QUEUE_BULL_REDIS_PORT: 6379
     volumes:
-      - n8n_data:/home/node/.n8n
+      - compose_n8n_data:/home/node/.n8n
+    networks:
+      - marcus-net
     depends_on:
       marcus-db:
         condition: service_healthy
       marcus-redis:
         condition: service_healthy
-    networks:
-      - marcus-net
 
   marcus-mcp:
     build:
@@ -65,22 +69,18 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
-    environment:
-      NODE_ENV: production
-      PORT: 3000
-      N8N_API_BASE_URL: http://marcus-n8n:5678/api/v1
-      N8N_API_KEY: PLACEHOLDER
-      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
-    volumes:
-      - ./workflows:/app/library:ro
+    env_file:
+      - .env
     networks:
       - marcus-net
+    volumes:
+      - ./workflows:/app/library:ro
 
 volumes:
-  pgvector_data:
-  n8n_data:
+  compose_pgvector_data:
+    external: true
+  compose_n8n_data:
+    external: true
 
 networks:
   marcus-net:
